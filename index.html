@@ -123,6 +123,26 @@ button:disabled {
     overflow-y: auto;
 }
 
+#solutionFile {
+    display: none;
+    margin-top: 8px;
+    text-align: center;
+}
+
+#solutionFileName {
+    font-size: 12px;
+    color: #666;
+    overflow-wrap: anywhere;
+    -webkit-user-select: all;
+    user-select: all;
+}
+
+#copyBtn {
+    width: auto;
+    padding: 6px 14px;
+    font-size: 12px;
+}
+
 .button-row {
     display: flex;
     gap: 10px;
@@ -174,6 +194,11 @@ button:disabled {
 <p id="filename"></p>
 <p id="result"></p>
 
+<div id="solutionFile">
+    <div id="solutionFileName"></div>
+    <button id="copyBtn" class="secondary" onclick="copyFileName()">📋 Dateiname kopieren</button>
+</div>
+
 <input type="text" id="answer" placeholder="Vogel eingeben">
 
 </div>
@@ -186,11 +211,12 @@ const BASE_PATH = "/Ornithologie/09_Sonstiges/Vogelstimmentraining";
 
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
 
-let birdData = {};      // birdName -> array of Dropbox file paths
+let birdData = {};      // birdName -> array of { path, name }
 let playlist = [];
 
 let currentBird = "";
 let currentPath = null;
+let currentFileName = "";
 let currentAudio = null;
 
 let isPaused = false;
@@ -419,7 +445,7 @@ function processEntries(entries) {
         const birdName = parts[parts.length - 2];
 
         if (!birdData[birdName]) birdData[birdName] = [];
-        birdData[birdName].push(entry.path_lower);
+        birdData[birdName].push({ path: entry.path_lower, name: entry.name });
     }
 }
 
@@ -468,8 +494,8 @@ function buildPlaylist() {
     const birds = Object.keys(birdData);
 
     for (let bird of birds) {
-        for (let path of birdData[bird]) {
-            playlist.push({ bird, path });
+        for (let file of birdData[bird]) {
+            playlist.push({ bird, path: file.path, name: file.name });
         }
     }
 
@@ -488,6 +514,8 @@ function loadCurrentQuestion() {
 
     currentBird = item.bird;
     currentPath = item.path;
+    currentFileName = item.name;
+    hideFileName();
 
     attempts = 0;
     answeredCorrectly = false;
@@ -544,6 +572,27 @@ function stopAudio() {
     if (currentAudio) currentAudio.pause();
 }
 
+// ---------------- DATEINAME ----------------
+function showFileName() {
+    document.getElementById("solutionFileName").innerText = currentFileName;
+    document.getElementById("copyBtn").innerText = "📋 Dateiname kopieren";
+    document.getElementById("solutionFile").style.display = "block";
+}
+
+function hideFileName() {
+    document.getElementById("solutionFile").style.display = "none";
+}
+
+async function copyFileName() {
+    const btn = document.getElementById("copyBtn");
+    try {
+        await navigator.clipboard.writeText(currentFileName);
+        btn.innerText = "✅ Kopiert";
+    } catch (err) {
+        btn.innerText = "❌ Kopieren nicht möglich";
+    }
+}
+
 // ---------------- ANSWER ----------------
 function checkAnswer() {
     const input = document.getElementById("answer");
@@ -565,6 +614,7 @@ function checkAnswer() {
             `✅ Richtig! +${points} Punkte`;
 
         answeredCorrectly = true;
+        showFileName();
         updateHUD();
 
     } else {
@@ -574,6 +624,7 @@ function checkAnswer() {
 
             hadHardFail = true;
             answeredCorrectly = true;
+            showFileName();
 
         } else {
             document.getElementById("result").innerText =
@@ -593,6 +644,7 @@ function nextQuestion() {
     document.getElementById("answer").value = "";
     document.getElementById("result").innerText = "";
     document.getElementById("filename").innerText = "";
+    hideFileName();
 
     questionIndex++;
 
