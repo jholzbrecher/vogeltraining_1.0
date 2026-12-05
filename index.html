@@ -11,8 +11,10 @@ body {
     font-family: Arial, sans-serif;
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     min-height: 100vh;
+    padding: 12px 0;
+    box-sizing: border-box;
 }
 
 .secondary {
@@ -63,7 +65,7 @@ input {
     margin-top: 10px;
     border-radius: 10px;
     border: 1px solid #ccc;
-    font-size: 14px;
+    font-size: 16px; /* mindestens 16px, sonst zoomt iOS beim Antippen */
     box-sizing: border-box;
     background: #fafafa;
 }
@@ -99,7 +101,8 @@ button:disabled {
 
 /* TEXT */
 #result, #filename, #folderStatus, #authStatus {
-    margin-top: 10px;
+    margin-top: 8px;
+    margin-bottom: 0;
     font-size: 14px;
     text-align: center;
 }
@@ -123,10 +126,35 @@ button:disabled {
     overflow-y: auto;
 }
 
+/* Platz bleibt reserviert, damit sich beim Ein-/Ausblenden nichts verschiebt */
+#result {
+    min-height: 20px;
+}
+
+#filename {
+    min-height: 0;
+}
+
 #solutionFile {
-    display: none;
-    margin-top: 8px;
+    visibility: hidden;
+    min-height: 64px;
+    margin-top: 6px;
     text-align: center;
+}
+
+/* Während des Quiz nur das Nötigste anzeigen */
+#settingsBtn {
+    display: none;
+}
+
+#app.playing h1,
+#app.playing #setupSection,
+#app.playing #leaderboardSection {
+    display: none;
+}
+
+#app.playing #settingsBtn {
+    display: block;
 }
 
 #solutionFileName {
@@ -141,6 +169,39 @@ button:disabled {
     width: auto;
     padding: 6px 14px;
     font-size: 12px;
+}
+
+#leaderboardSection {
+    margin-top: 15px;
+    border-top: 1px solid #eee;
+    padding-top: 5px;
+}
+
+#leaderboard {
+    margin: 8px 0;
+    padding-left: 24px;
+    font-size: 14px;
+}
+
+#leaderboard li {
+    padding: 3px 0;
+}
+
+#leaderboard li.latest {
+    font-weight: bold;
+    color: #2d6cdf;
+}
+
+#leaderboard .meta {
+    font-size: 11px;
+    color: #888;
+    font-weight: normal;
+}
+
+#leaderboardStatus {
+    font-size: 12px;
+    color: #666;
+    text-align: center;
 }
 
 .button-row {
@@ -188,18 +249,28 @@ button:disabled {
 <span>🏆 <span id="scoreDisplay">0</span></span>
 </div>
 
-<button onclick="startAudio()">🔊 Audio starten</button>
-<button id="pauseBtn" class="secondary" onclick="togglePause()">⏸️ Pause</button>
+<div class="button-row">
+    <button onclick="startAudio()">🔊 Audio starten</button>
+    <button id="pauseBtn" class="secondary" onclick="togglePause()">⏸️ Pause</button>
+</div>
 
-<p id="filename"></p>
+<input type="text" id="answer" placeholder="Vogel eingeben" autocapitalize="off" autocomplete="off" autocorrect="off">
+
 <p id="result"></p>
+<p id="filename"></p>
 
 <div id="solutionFile">
     <div id="solutionFileName"></div>
     <button id="copyBtn" class="secondary" onclick="copyFileName()">📋 Dateiname kopieren</button>
 </div>
 
-<input type="text" id="answer" placeholder="Vogel eingeben">
+<button id="settingsBtn" class="secondary" onclick="toggleSettings()">⚙️ Einstellungen</button>
+
+<div id="leaderboardSection">
+    <h2>🏆 Rangliste (Top 5)</h2>
+    <ol id="leaderboard"></ol>
+    <p id="leaderboardStatus">Wird nach dem Quiz aus Dropbox geladen.</p>
+</div>
 
 </div>
 
@@ -227,9 +298,13 @@ let score = 0;
 let attempts = 0;
 
 let hadHardFail = false;
+let quizFolder = "";
+let gameEnded = false;
 
 const MAX_QUESTIONS = 26;
 const WIN_SCORE = 20;
+const LEADERBOARD_PATH = BASE_PATH + "/Rangliste.txt";
+const LEADERBOARD_SIZE = 5;
 
 // ================= PKCE HELPERS =================
 function base64UrlEncode(buffer) {
@@ -482,9 +557,22 @@ function startQuiz() {
         return;
     }
 
+    quizFolder = document.getElementById("folderPathInput").value.trim().replace(/^\/+|\/+$/g, "");
     buildPlaylist();
+
+    document.getElementById("answer").value = "";
+    document.getElementById("result").innerText = "";
+    document.getElementById("filename").innerText = "";
+
+    document.getElementById("app").classList.add("playing");
+    window.scrollTo(0, 0);
+
     loadCurrentQuestion();
     updateHUD();
+}
+
+function toggleSettings() {
+    document.getElementById("app").classList.toggle("playing");
 }
 
 // ---------------- PLAYLIST ----------------
@@ -505,6 +593,7 @@ function buildPlaylist() {
     questionIndex = 0;
     score = 0;
     hadHardFail = false;
+    gameEnded = false;
 }
 
 // ---------------- QUESTION ----------------
@@ -576,11 +665,11 @@ function stopAudio() {
 function showFileName() {
     document.getElementById("solutionFileName").innerText = currentFileName;
     document.getElementById("copyBtn").innerText = "📋 Dateiname kopieren";
-    document.getElementById("solutionFile").style.display = "block";
+    document.getElementById("solutionFile").style.visibility = "visible";
 }
 
 function hideFileName() {
-    document.getElementById("solutionFile").style.display = "none";
+    document.getElementById("solutionFile").style.visibility = "hidden";
 }
 
 async function copyFileName() {
@@ -658,21 +747,180 @@ function nextQuestion() {
     updateHUD();
 }
 
-// ---------------- END GAME ----------------
-function endGame() {
+// ---------------- RANGLISTE (Textdatei in Dropbox) ----------------
+function formatScore(n) {
+    return String(n).replace(".", ",");
+}
 
-    let message = `📊 Spiel beendet!\nPunkte: ${score}`;
+function formatNow() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+        + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+// Nicht-ASCII-Zeichen im Dropbox-API-Arg-Header müssen escaped werden
+function apiArgHeader(obj) {
+    return JSON.stringify(obj).replace(/[\u007f-\uffff]/g,
+        c => "\\u" + ("0000" + c.charCodeAt(0).toString(16)).slice(-4));
+}
+
+async function dbxContentCall(url, arg, body) {
+    const doFetch = () => {
+        const headers = {
+            "Authorization": "Bearer " + localStorage.getItem("dbx_access_token"),
+            "Dropbox-API-Arg": apiArgHeader(arg)
+        };
+        if (body !== undefined) headers["Content-Type"] = "application/octet-stream";
+        return fetch(url, { method: "POST", headers: headers, body: body });
+    };
+
+    let res = await doFetch();
+
+    if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) throw new Error("Sitzung abgelaufen, bitte neu verbinden.");
+        res = await doFetch();
+    }
+    return res;
+}
+
+async function readLeaderboardFile() {
+    const res = await dbxContentCall("https://content.dropboxapi.com/2/files/download",
+        { path: LEADERBOARD_PATH });
+
+    if (!res.ok) {
+        const t = await res.text();
+        if (res.status === 409 && t.includes("not_found")) return { text: "", rev: null };
+        throw new Error("Dropbox-Fehler: " + t);
+    }
+
+    let rev = null;
+    try {
+        rev = JSON.parse(res.headers.get("Dropbox-API-Result") || "{}").rev || null;
+    } catch (err) {}
+
+    return { text: await res.text(), rev: rev };
+}
+
+// true = gespeichert, false = Konflikt (Datei wurde zwischenzeitlich geändert)
+async function writeLeaderboardFile(text, rev) {
+    const mode = rev ? { ".tag": "update", "update": rev } : { ".tag": "overwrite" };
+    const res = await dbxContentCall("https://content.dropboxapi.com/2/files/upload",
+        { path: LEADERBOARD_PATH, mode: mode, autorename: false, mute: true }, text);
+
+    if (res.ok) return true;
+
+    const t = await res.text();
+    if (t.includes("missing_scope")) {
+        throw new Error("Schreibrecht fehlt: In der Dropbox App Console files.content.write aktivieren, dann Verbindung trennen und neu verbinden.");
+    }
+    if (res.status === 409 && t.includes("conflict")) return false;
+    throw new Error("Dropbox-Fehler: " + t);
+}
+
+function parseLeaderboard(text) {
+    const list = [];
+    for (const line of text.split(/\r?\n/)) {
+        const m = line.match(/^\s*(\d+(?:[.,]\d+)?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*$/);
+        if (m) list.push({ score: parseFloat(m[1].replace(",", ".")), date: m[2], folder: m[3] });
+    }
+    return list;
+}
+
+// Höchste Punktzahl zuerst; bei Gleichstand bleibt der ältere Eintrag vorne
+function sortEntries(list) {
+    return list.sort((a, b) =>
+        (b.score - a.score) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+// Hängt den Score an die Datei in Dropbox an und liefert Rang + Top-Liste
+async function recordScore(finalScore) {
+    const entry = { score: finalScore, date: formatNow(), folder: quizFolder };
+    const line = formatScore(entry.score) + " | " + entry.date + " | " + entry.folder + "\n";
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const file = await readLeaderboardFile();
+        let base = file.text;
+        if (base && !base.endsWith("\n")) base += "\n";
+
+        if (await writeLeaderboardFile(base + line, file.rev)) {
+            const list = parseLeaderboard(base);
+            list.push(entry);
+            sortEntries(list);
+            return {
+                rank: list.indexOf(entry) + 1,
+                top: list.slice(0, LEADERBOARD_SIZE),
+                entry: entry
+            };
+        }
+    }
+    throw new Error("Die Rangliste wurde gleichzeitig geändert, bitte erneut versuchen.");
+}
+
+function renderLeaderboard(list, highlight) {
+    const ol = document.getElementById("leaderboard");
+    ol.innerHTML = "";
+
+    for (const e of list) {
+        const li = document.createElement("li");
+        if (e === highlight) li.className = "latest";
+
+        li.appendChild(document.createTextNode(formatScore(e.score) + " Punkte "));
+
+        const [y, mo, d] = e.date.slice(0, 10).split("-");
+        const dateText = (y && mo && d) ? d + "." + mo + "." + y : e.date;
+
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.innerText = "· " + dateText + (e.folder ? " · " + e.folder : "");
+        li.appendChild(meta);
+
+        ol.appendChild(li);
+    }
+}
+
+// ---------------- END GAME ----------------
+async function endGame() {
+    if (gameEnded) return;
+    gameEnded = true;
+
+    stopAudio();
+
+    document.getElementById("app").classList.remove("playing");
+    document.getElementById("answer").blur();
+
+    const status = document.getElementById("leaderboardStatus");
+    status.innerText = "⏳ Speichere Score in Dropbox …";
+
+    let message = `📊 Spiel beendet!\nPunkte: ${formatScore(score)}`;
 
     if (score >= WIN_SCORE) {
-        message = "🏆 Du hast 20 Punkte erreicht!";
+        message = `🏆 Du hast 20 Punkte erreicht!\nPunkte: ${formatScore(score)}`;
+    }
+
+    try {
+        const result = await recordScore(score);
+        renderLeaderboard(result.top, result.entry);
+        status.innerText = "✅ In Dropbox gespeichert (Rangliste.txt).";
+
+        message += result.rank <= LEADERBOARD_SIZE
+            ? `\n🥇 Platz ${result.rank} in der Rangliste!`
+            : `\nNicht in den Top ${LEADERBOARD_SIZE}.`;
+    } catch (err) {
+        status.innerText = "❌ " + err.message;
+        message += "\n⚠️ Rangliste konnte nicht gespeichert werden.";
     }
 
     if (!hadHardFail && score === MAX_QUESTIONS) {
         message += "\n🔥 PERFEKTE RUNDE! 26/26 ohne Fehler!";
     }
 
+    document.getElementById("leaderboardSection").scrollIntoView({ behavior: "smooth", block: "start" });
+
+    // kurz warten, damit die Rangliste vor dem Alert gezeichnet wird
+    await new Promise(r => setTimeout(r, 50));
     alert(message);
-    stopAudio();
 }
 
 // ---------------- ENTER ----------------
